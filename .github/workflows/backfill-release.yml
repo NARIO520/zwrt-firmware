@@ -1,6 +1,6 @@
 name: Backfill release from artifacts
 
-# 兜底工具：构建成功但合并发布步骤失败时，把指定 run 的 6 套 artifact（3 机型 × 2 变体）合成一个 Release。
+# 兜底工具：构建成功但合并发布步骤失败时，把指定 run 的 4 套 artifact（2 机型 × 2 变体）合成一个 Release。
 # 只接受成功的 run，且只挑 zwrt-* artifact 中的固件文件，避免把构建日志发出去。
 
 on:
@@ -76,8 +76,8 @@ jobs:
               esac
             done
           done
-          [ "$count" -eq 6 ] || { echo "::error::期望 6 个 build artifact（3 机型 × 2 变体），实际 $count 个"; exit 1; }
-          for mv in sg350h-default sg350h-full f7005mv3-default f7005mv3-full g7615av5-default g7615av5-full; do
+          [ "$count" -eq 4 ] || { echo "::error::期望 4 个 build artifact（2 机型 × 2 变体），实际 $count 个"; exit 1; }
+          for mv in sg350h-default sg350h-full f7005mv3-default f7005mv3-full; do
             ls "out/${mv}-build-info.txt" >/dev/null 2>&1 || { echo "::error::缺少 $mv 的固件资产"; exit 1; }
           done
           TAG="${TAG_INPUT:-zwrt-$(date -u +%Y%m%d)-${SHA}}"
@@ -95,11 +95,9 @@ jobs:
           sg_full=$(asset_list sg350h-full)
           f7_default=$(asset_list f7005mv3-default)
           f7_full=$(asset_list f7005mv3-full)
-          g7_default=$(asset_list g7615av5-default)
-          g7_full=$(asset_list g7615av5-full)
           NOTES=$(cat <<EOF
           固件来自 [run #${RUN_ID}](${GITHUB_SERVER_URL}/${REPO}/actions/runs/${RUN_ID})，
-          SG350H + F7005MV3 + G7615AV5 每机型 default + full 共 6 套合并发布，纯上游 \`fxfall/ZWRT\` 编译。
+          SG350H + F7005MV3 每机型 default + full 共 4 套合并发布，纯上游 \`fxfall/ZWRT\` 编译。
 
           | 项目 | 内容 |
           |---|---|
@@ -117,19 +115,13 @@ jobs:
 
           ### F7005MV3 / full
           ${f7_full}
-
-          ### G7615AV5 / default
-          ${g7_default}
-
-          ### G7615AV5 / full
-          ${g7_full}
           EOF
           )
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" out/* --repo "$REPO" --clobber
-            gh release edit "$TAG" --repo "$REPO" --notes "$NOTES" --title "ZWRT SG350H + F7005MV3 + G7615AV5 ${TAG}"
+            gh release edit "$TAG" --repo "$REPO" --notes "$NOTES" --title "ZWRT SG350H + F7005MV3 ${TAG}"
           else
             gh release create "$TAG" out/* --repo "$REPO" \
-              --title "ZWRT SG350H + F7005MV3 + G7615AV5 ${TAG}" --notes "$NOTES" --target main --latest
+              --title "ZWRT SG350H + F7005MV3 ${TAG}" --notes "$NOTES" --target main --latest
           fi
           echo "https://github.com/${REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
