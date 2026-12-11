@@ -24,8 +24,8 @@
 
 两个变体：
 
-- **default**：上游默认配置，仅指定 target/device + initramfs。
-- **full**：额外编入 6 个插件（8 个 manifest 包）——`luci-app-zte-iptv`（含 `zte-iptv-omcproxy`、`zte-iptv-msd`）、`luci-app-prism`、`luci-app-flowproxy`、`dae`、`mcfast`、`luci-app-lumen`；启用宿主 LLVM/BPF 工具链与内核 `CONFIG_DEBUG_INFO_BTF`。
+- **default**：上游默认配置，指定 target/device，并启用 initramfs（产出 `initramfs.itb` + `squashfs-sysupgrade.bin`）。
+- **full**：额外编入 6 个插件（8 个 manifest 包）——`luci-app-zte-iptv`（含 `zte-iptv-omcproxy`、`zte-iptv-msd`）、`luci-app-prism`、`luci-app-flowproxy`、`dae`、`mcfast`、`luci-app-lumen`；启用宿主 LLVM/BPF 工具链与内核 `CONFIG_DEBUG_INFO_BTF`。**full 版关闭 initramfs，只产出 `squashfs-sysupgrade.bin`，不生成 `initramfs.itb`**（减小体积、避免 full 镜像塞进救援 itb）。
 
 ## 相对旧仓库的改进
 
@@ -53,8 +53,8 @@
 
 一个 Release 内含 4 套固件（资产带 `sg350h-` / `f7005mv3-` 与 `default-` / `full-` 前缀），并同步上传 Actions artifact（保留 30 天）：
 
-- `*initramfs.itb` — TTL / TFTP 内存引导
-- `*squashfs-sysupgrade.bin` — 正式升级包
+- `*initramfs.itb` — TTL / TFTP 内存引导（**仅 default 版**，full 版不生成）
+- `*squashfs-sysupgrade.bin` — 正式升级包（default / full 均有）
 - `*.manifest`、`profiles.json`、`sha256sums`
 - `build-info.txt` — 上游分支与 SHA、luci SHA、机型、变体、内核槽上限、run 链接
 
