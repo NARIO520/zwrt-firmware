@@ -1,4 +1,4 @@
-name: Build ZWRT firmware (SG350H + F7005MV3 + G7615AV5)
+name: Build ZWRT firmware (SG350H + F7005MV3)
 
 # 纯上游编译：克隆 fxfall/ZWRT 的 next 分支（ZWRT Next v3.0），不打补丁、不加 files/、不改源码。
 # 仅按需固定 luci feed 的 commit，并记录解析出的 SHA。
@@ -61,16 +61,6 @@ jobs:
           - model: f7005mv3
             label: F7005MV3
             device: zte_f7005mv3
-            variant: full
-            kernel_size_kb: 16384
-          - model: g7615av5
-            label: G7615AV5
-            device: zte_g7615av5
-            variant: default
-            kernel_size_kb: 16384
-          - model: g7615av5
-            label: G7615AV5
-            device: zte_g7615av5
             variant: full
             kernel_size_kb: 16384
     env:
@@ -380,7 +370,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PREFIX_INPUT: ${{ inputs.tag_prefix }}
     steps:
-      - name: Download all 6 build artifacts
+      - name: Download all 4 build artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -406,7 +396,7 @@ jobs:
             test -n "$model_key" && test -n "$label" && test -n "$variant" && test -n "$sha" \
               || { echo "::error::$d 元数据不完整"; exit 1; }
             if [ -n "$SHA" ] && { [ "$sha" != "$SHA" ] || [ "$ref" != "$REF" ] || [ "$luci" != "$LUCI" ]; }; then
-              echo "::error::6 个 artifact 的上游/ref/luci 不一致，拒绝合并"
+              echo "::error::4 个 artifact 的上游/ref/luci 不一致，拒绝合并"
               exit 1
             fi
             SHA="$sha" REF="$ref" LUCI="$luci"
@@ -415,8 +405,8 @@ jobs:
               cp -v "$f" "out/${model_key}-${variant}-$(basename "$f")"
             done
           done
-          [ "$count" -eq 6 ] || { echo "::error::期望 6 个 build artifact，实际 $count 个"; exit 1; }
-          for mv in sg350h-default sg350h-full f7005mv3-default f7005mv3-full g7615av5-default g7615av5-full; do
+          [ "$count" -eq 4 ] || { echo "::error::期望 4 个 build artifact，实际 $count 个"; exit 1; }
+          for mv in sg350h-default sg350h-full f7005mv3-default f7005mv3-full; do
             ls "out/${mv}-build-info.txt" >/dev/null 2>&1 \
               || { echo "::error::缺少 $mv 的固件资产"; exit 1; }
           done
@@ -424,8 +414,8 @@ jobs:
             echo "upstream=fxfall/ZWRT@${SHA}"
             echo "upstream_ref=${REF}"
             echo "luci=${LUCI}"
-            echo "models=SG350H,F7005MV3,G7615AV5"
-            echo "devices=star_sg350h,zte_f7005mv3,zte_g7615av5"
+            echo "models=SG350H,F7005MV3"
+            echo "devices=star_sg350h,zte_f7005mv3"
             echo "variants=default,full"
             echo "workflow_run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -445,16 +435,14 @@ jobs:
           sg_full=$(cd out && ls -1 | grep '^sg350h-full-' | sed 's/^/- `/; s/$/`/')
           f7_default=$(cd out && ls -1 | grep '^f7005mv3-default-' | sed 's/^/- `/; s/$/`/')
           f7_full=$(cd out && ls -1 | grep '^f7005mv3-full-' | sed 's/^/- `/; s/$/`/')
-          g7_default=$(cd out && ls -1 | grep '^g7615av5-default-' | sed 's/^/- `/; s/$/`/')
-          g7_full=$(cd out && ls -1 | grep '^g7615av5-full-' | sed 's/^/- `/; s/$/`/')
           NOTES=$(cat <<EOF
-          **SG350H + F7005MV3 + G7615AV5** 固件合并发布（每机型 default + full，共 6 套），纯上游 \`fxfall/ZWRT\`，未修改任何源码。
+          **SG350H + F7005MV3** 固件合并发布（每机型 default + full，共 4 套），纯上游 \`fxfall/ZWRT\`，未修改任何源码。
 
           | 项目 | 内容 |
           |---|---|
           | 上游 ZWRT | \`${SHA}\`（分支 \`${REF}\`） |
           | luci feed | \`${LUCI}\` |
-          | 设备 | \`star_sg350h\`, \`zte_f7005mv3\`, \`zte_g7615av5\` |
+          | 设备 | \`star_sg350h\`, \`zte_f7005mv3\` |
           | 构建 | [run #${GITHUB_RUN_NUMBER}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) |
 
           ### SG350H / default
@@ -469,15 +457,8 @@ jobs:
           ### F7005MV3 / full（8 插件，内核 BTF 已校验）
           ${f7_full}
 
-          ### G7615AV5 / default（含原生 MT7916 Wi-Fi）
-          ${g7_default}
-
-          ### G7615AV5 / full（含原生 Wi-Fi + 8 插件，内核 BTF 已校验）
-          ${g7_full}
-
           \`*sysupgrade.bin\` 用于网页升级，\`*initramfs.itb\` 用于 TTL/TFTP 内存引导。
-          G7615AV5 刷机前务必阅读上游 [ttl-flash-g7615av5.md](https://github.com/fxfall/ZWRT/blob/${REF}/docs/ttl-flash-g7615av5.md)（kernel 起点 \`0x01700000\`，切勿套用 F7005MV3 的偏移）。
-          其余机型请阅读 [docs/README.md](https://github.com/fxfall/ZWRT/blob/${REF}/docs/README.md)。
+          刷机前请阅读上游 [docs/README.md](https://github.com/fxfall/ZWRT/blob/${REF}/docs/README.md)。
           EOF
           )
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -485,7 +466,7 @@ jobs:
             gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
           fi
           gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" \
-            --title "ZWRT SG350H + F7005MV3 + G7615AV5 ${TAG}" --notes "$NOTES" --target main --latest
+            --title "ZWRT SG350H + F7005MV3 ${TAG}" --notes "$NOTES" --target main --latest
           echo "https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prune old releases (keep latest 3 combined)
@@ -495,7 +476,7 @@ jobs:
           # 合并版 tag：zwrt-yyyymmdd-sha，保留最新 3 个
           TAG_RE="^${PREFIX}-[0-9]{8}-[0-9a-f]{7}$"
           # 历史遗留 tag：机型级 / 变体级（zwrt-SG350H[-full]-... / zwrt-F7005MV3-...），全部回收
-          LEGACY_RE="^${PREFIX}-(SG350H|F7005MV3|G7615AV5)(-(default|full))?-[0-9]{8}-[0-9a-f]{7}$"
+          LEGACY_RE="^${PREFIX}-(SG350H|F7005MV3)(-(default|full))?-[0-9]{8}-[0-9a-f]{7}$"
           echo "Pruning: keep latest 3 of $TAG_RE; delete all legacy $LEGACY_RE"
           gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
             | jq -s 'add' > releases.json
