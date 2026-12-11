@@ -71,7 +71,10 @@ jobs:
             for f in "$d"/*; do
               [ -f "$f" ] || continue
               case "$(basename "$f")" in
-                *.itb|*sysupgrade*.bin|*.manifest|profiles.json|sha256sums|build-info.txt)
+                *.itb)
+                  # full 版不生成 / 不发布 initramfs.itb，仅 default 版保留
+                  [ "$variant" = "default" ] && cp -v "$f" "out/${model_key}-${variant}-$(basename "$f")" ;;
+                *sysupgrade*.bin|*.manifest|profiles.json|sha256sums|build-info.txt)
                   cp -v "$f" "out/${model_key}-${variant}-$(basename "$f")" ;;
               esac
             done
