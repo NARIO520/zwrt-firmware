@@ -1,6 +1,6 @@
-name: Backfill release from artifact
+name: Backfill release from artifacts
 
-# 兜底工具：构建成功但发布步骤失败时，把指定 run 的固件 artifact 发成 Release。
+# 兜底工具：构建成功但合并发布步骤失败时，把指定 run 的 4 套 artifact（2 机型 × 2 变体）合成一个 Release。
 # 只接受成功的 run，且只挑 zwrt-* artifact 中的固件文件，避免把构建日志发出去。
 
 on:
@@ -10,22 +10,9 @@ on:
         description: "已完成构建的 run id（不是 run number）"
         required: true
       tag:
-        description: "Release tag"
-        required: true
-      model:
-        description: "机型"
-        required: true
-        type: choice
-        options:
-          - sg350h
-          - f7005mv3
-      variant:
-        description: "变体"
-        required: true
-        type: choice
-        options:
-          - default
-          - full
+        description: "Release tag（合并版，如 zwrt-20261211-a7bdd85；留空则用 zwrt-<日期>-<上游sha>）"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -34,14 +21,12 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
       RUN_ID: ${{ inputs.run_id }}
-      TAG: ${{ inputs.tag }}
-      MODEL: ${{ inputs.model }}
-      VARIANT: ${{ inputs.variant }}
+      TAG_INPUT: ${{ inputs.tag }}
 
     steps:
       - name: Validate source run
@@ -54,37 +39,89 @@ jobs:
             exit 1
           fi
 
-      - name: Download firmware artifacts
+      - name: Download all build artifacts
         run: |
           set -euo pipefail
-          mkdir -p raw out
-          gh run download "$RUN_ID" --repo "$REPO" --dir raw --pattern "zwrt-${MODEL}-${VARIANT}-*"
+          mkdir -p raw
+          gh run download "$RUN_ID" --repo "$REPO" \
+            --dir raw --pattern "zwrt-*"
           find raw -type f -print
-          find raw -type f \
-            \( -name '*.itb' -o -name '*sysupgrade*.bin' -o -name '*.manifest' \
-               -o -name 'profiles.json' -o -name 'sha256sums' -o -name 'build-info.txt' \) \
-            -exec cp -v {} out/ \;
+
+      - name: Merge firmware assets and read metadata
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          SHA="" REF="" LUCI=""
+          count=0
+          for d in raw/zwrt-*; do
+            [ -d "$d" ] || continue
+            count=$((count+1))
+            model_key=$(grep '^model_key=' "$d/build-info.txt" | cut -d= -f2)
+            variant=$(grep '^variant=' "$d/build-info.txt" | cut -d= -f2)
+            sha=$(grep '^upstream=' "$d/build-info.txt" | sed 's/.*@//')
+            ref=$(grep '^upstream_ref=' "$d/build-info.txt" | cut -d= -f2-)
+            luci=$(grep '^luci=' "$d/build-info.txt" | cut -d= -f2-)
+            test -n "$model_key" && test -n "$variant" && test -n "$sha" \
+              || { echo "::error::$d 元数据不完整（缺 model_key/variant/upstream）"; exit 1; }
+            if [ -n "$SHA" ] && { [ "$sha" != "$SHA" ] || [ "$ref" != "$REF" ] || [ "$luci" != "$LUCI" ]; }; then
+              echo "::error::artifact 之间上游/ref/luci 不一致，拒绝合并"
+              exit 1
+            fi
+            SHA="$sha" REF="$ref" LUCI="$luci"
+            for f in "$d"/*; do
+              [ -f "$f" ] || continue
+              case "$(basename "$f")" in
+                *.itb|*sysupgrade*.bin|*.manifest|profiles.json|sha256sums|build-info.txt)
+                  cp -v "$f" "out/${model_key}-${variant}-$(basename "$f")" ;;
+              esac
+            done
+          done
+          [ "$count" -eq 4 ] || { echo "::error::期望 4 个 build artifact（2 机型 × 2 变体），实际 $count 个"; exit 1; }
+          for mv in sg350h-default sg350h-full f7005mv3-default f7005mv3-full; do
+            ls "out/${mv}-build-info.txt" >/dev/null 2>&1 || { echo "::error::缺少 $mv 的固件资产"; exit 1; }
+          done
+          TAG="${TAG_INPUT:-zwrt-$(date -u +%Y%m%d)-${SHA}}"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+          echo "REF=$REF" >> "$GITHUB_ENV"
+          echo "LUCI=$LUCI" >> "$GITHUB_ENV"
           ls -lh out
-          test -n "$(ls -A out)" || { echo "::error::没有取到固件文件"; exit 1; }
-          ls out/*.itb out/*.bin >/dev/null || { echo "::error::缺少 itb/bin 固件"; exit 1; }
 
       - name: Create or update release
         run: |
           set -euo pipefail
-          ASSETS=$(cd out && ls -1 | sed 's/^/- `/; s/$/`/')
+          asset_list() { (cd out && ls -1 | grep "^$1-" | sed 's/^/- `/; s/$/`/'); }
+          sg_default=$(asset_list sg350h-default)
+          sg_full=$(asset_list sg350h-full)
+          f7_default=$(asset_list f7005mv3-default)
+          f7_full=$(asset_list f7005mv3-full)
           NOTES=$(cat <<EOF
           固件来自 [run #${RUN_ID}](${GITHUB_SERVER_URL}/${REPO}/actions/runs/${RUN_ID})，
-          机型 \`${MODEL}\`，变体 \`${VARIANT}\`，纯上游 \`fxfall/ZWRT\` 编译。
+          SG350H + F7005MV3 每机型 default + full 共 4 套合并发布，纯上游 \`fxfall/ZWRT\` 编译。
 
-          ### 产物
-          ${ASSETS}
+          | 项目 | 内容 |
+          |---|---|
+          | 上游 ZWRT | \`${SHA}\`（分支 \`${REF}\`） |
+          | luci feed | \`${LUCI}\` |
+
+          ### SG350H / default
+          ${sg_default}
+
+          ### SG350H / full
+          ${sg_full}
+
+          ### F7005MV3 / default
+          ${f7_default}
+
+          ### F7005MV3 / full
+          ${f7_full}
           EOF
           )
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" out/* --repo "$REPO" --clobber
-            gh release edit "$TAG" --repo "$REPO" --notes "$NOTES" --title "ZWRT ${MODEL} ${VARIANT} ${TAG}"
+            gh release edit "$TAG" --repo "$REPO" --notes "$NOTES" --title "ZWRT SG350H + F7005MV3 ${TAG}"
           else
             gh release create "$TAG" out/* --repo "$REPO" \
-              --title "ZWRT ${MODEL} ${VARIANT} ${TAG}" --notes "$NOTES" --target main --latest
+              --title "ZWRT SG350H + F7005MV3 ${TAG}" --notes "$NOTES" --target main --latest
           fi
           echo "https://github.com/${REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
