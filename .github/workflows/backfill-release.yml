@@ -1,0 +1,90 @@
+name: Backfill release from artifact
+
+# 兜底工具：构建成功但发布步骤失败时，把指定 run 的固件 artifact 发成 Release。
+# 只接受成功的 run，且只挑 zwrt-* artifact 中的固件文件，避免把构建日志发出去。
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "已完成构建的 run id（不是 run number）"
+        required: true
+      tag:
+        description: "Release tag"
+        required: true
+      model:
+        description: "机型"
+        required: true
+        type: choice
+        options:
+          - sg350h
+          - f7005mv3
+      variant:
+        description: "变体"
+        required: true
+        type: choice
+        options:
+          - default
+          - full
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+      TAG: ${{ inputs.tag }}
+      MODEL: ${{ inputs.model }}
+      VARIANT: ${{ inputs.variant }}
+
+    steps:
+      - name: Validate source run
+        run: |
+          set -euo pipefail
+          state=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}" --jq '.status + " " + (.conclusion // "null")')
+          echo "source run state: $state"
+          if [ "$state" != "completed success" ]; then
+            echo "::error::源 run 不是成功状态（$state），拒绝补发"
+            exit 1
+          fi
+
+      - name: Download firmware artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p raw out
+          gh run download "$RUN_ID" --repo "$REPO" --dir raw --pattern "zwrt-${MODEL}-${VARIANT}-*"
+          find raw -type f -print
+          find raw -type f \
+            \( -name '*.itb' -o -name '*sysupgrade*.bin' -o -name '*.manifest' \
+               -o -name 'profiles.json' -o -name 'sha256sums' -o -name 'build-info.txt' \) \
+            -exec cp -v {} out/ \;
+          ls -lh out
+          test -n "$(ls -A out)" || { echo "::error::没有取到固件文件"; exit 1; }
+          ls out/*.itb out/*.bin >/dev/null || { echo "::error::缺少 itb/bin 固件"; exit 1; }
+
+      - name: Create or update release
+        run: |
+          set -euo pipefail
+          ASSETS=$(cd out && ls -1 | sed 's/^/- `/; s/$/`/')
+          NOTES=$(cat <<EOF
+          固件来自 [run #${RUN_ID}](${GITHUB_SERVER_URL}/${REPO}/actions/runs/${RUN_ID})，
+          机型 \`${MODEL}\`，变体 \`${VARIANT}\`，纯上游 \`fxfall/ZWRT\` 编译。
+
+          ### 产物
+          ${ASSETS}
+          EOF
+          )
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --repo "$REPO" --clobber
+            gh release edit "$TAG" --repo "$REPO" --notes "$NOTES" --title "ZWRT ${MODEL} ${VARIANT} ${TAG}"
+          else
+            gh release create "$TAG" out/* --repo "$REPO" \
+              --title "ZWRT ${MODEL} ${VARIANT} ${TAG}" --notes "$NOTES" --target main --latest
+          fi
+          echo "https://github.com/${REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
