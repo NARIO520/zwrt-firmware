@@ -27,19 +27,6 @@
 - **default**：上游默认配置，指定 target/device，并启用 initramfs（产出 `initramfs.itb` + `squashfs-sysupgrade.bin`）。
 - **full**：额外编入 6 个插件（8 个 manifest 包）——`luci-app-zte-iptv`（含 `zte-iptv-omcproxy`、`zte-iptv-msd`）、`luci-app-prism`、`luci-app-flowproxy`、`dae`、`mcfast`、`luci-app-lumen`；启用宿主 LLVM/BPF 工具链与内核 `CONFIG_DEBUG_INFO_BTF`。**full 版关闭 initramfs，只产出 `squashfs-sysupgrade.bin`，不生成 `initramfs.itb`**（减小体积、避免 full 镜像塞进救援 itb）。
 
-## 相对旧仓库的改进
-
-1. **6 插件数量在文档与代码中一致**（旧 README 写成了 5 个）。
-2. **BTF 校验是硬失败**：full 版内核 BTF 未生效时直接中止，不再发出 dae 不可用的固件。
-3. **feed pin 可追溯**：`luci_ref` 可手动固定；构建信息里记录 ZWRT SHA 与 luci SHA，避免 tag 相同但内容不同。
-4. **镜像大小红线**：发布前核对 sysupgrade 内 kernel 体积是否超过机型分区上限，超限即失败。
-5. **复用 tag 时同步更新 Release notes**（旧流程只 `--clobber` 资产，说明里留着旧 SHA）。
-6. **补发 Release 有来源校验**：只接受 `completed success` 的 run，且只挑 `zwrt-*` artifact 中的固件文件，不会把失败日志发出去。
-7. **ccache 缓存**：启用 `CONFIG_CCACHE=y` 并缓存 `~/.cache/ccache`，重复构建更快。
-8. **单一工作流源**：机型与变体走 matrix，改一次全部生效。
-9. **Release 自动回收**：每次发布后合并版 tag 只保留最新 3 个 Release，历史遗留的机型级 / 变体级 tag（如 `zwrt-SG350H-full-...`）全部回收，更旧的连 tag 一起删除，避免无限膨胀。
-10. **全部合并发布**：2 机型 × 2 变体共 4 套固件合进同一个 Release（资产加机型+变体前缀区分），一次触发只产出 1 个 Release。
-
 ## 触发方式
 
 - **Actions → Build ZWRT firmware → Run workflow**
