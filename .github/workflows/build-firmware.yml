@@ -314,6 +314,7 @@ jobs:
             echo "upstream_ref=${UPSTREAM_REF}"
             echo "luci=${LUCI_SHA}"
             echo "model=${LABEL}"
+            echo "model_key=${MODEL}"
             echo "device=${DEVICE}"
             echo "variant=${VARIANT}"
             echo "kernel_size_kb=${KERNEL_SIZE_KB}"
@@ -342,80 +343,141 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Publish release
-        if: success()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PREFIX_INPUT: ${{ inputs.tag_prefix }}
+      - name: Summary
+        if: always()
         run: |
-          VARIANT_TAG=""
-          [ "$VARIANT" = "full" ] && VARIANT_TAG="-full"
-          PREFIX="$PREFIX_INPUT"
-          [ -z "$PREFIX" ] && PREFIX="zwrt"
-          TAG="${PREFIX}-${LABEL}${VARIANT_TAG}-$(date -u +%Y%m%d)-${UPSTREAM_SHA}"
-          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          {
+            echo "### ZWRT ${LABEL} / ${VARIANT}"
+            echo ""
+            echo "- 上游: \`${UPSTREAM}@${UPSTREAM_SHA:-未知}\`"
+            echo "- luci: \`${LUCI_SHA_SHORT:-未知}\`"
+            echo "- 设备: \`${DEVICE}\`"
+            echo "- 结果: ${{ job.status }}"
+            echo "- 产物数: ${IMAGE_COUNT:-0}"
+            echo "- Release: 由 publish job 合并为 1 个 Release"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-          ASSETS=$(cd out && ls -1 | sed 's/^/- `/; s/$/`/')
-          PLUGIN_NOTES=""
-          if [ "$VARIANT" = "full" ]; then
-            PLUGIN_NOTES=$(cat <<'EOF'
-          ### 插件
-          - `luci-app-zte-iptv` + `zte-iptv-omcproxy` + `zte-iptv-msd`
-          - `luci-app-prism` / `luci-app-flowproxy` / `dae` / `mcfast` / `luci-app-lumen`
-          - 内核 BTF 已校验启用
-          EOF
-            )
-          fi
+
+  publish:
+    needs: build
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PREFIX_INPUT: ${{ inputs.tag_prefix }}
+    steps:
+      - name: Download all 4 build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: zwrt-*
+          merge-multiple: false
+
+      - name: Merge all variants and read metadata
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          SHA="" REF="" LUCI=""
+          count=0
+          for d in artifacts/zwrt-*; do
+            [ -d "$d" ] || continue
+            count=$((count+1))
+            model_key=$(grep '^model_key=' "$d/build-info.txt" | cut -d= -f2)
+            label=$(grep '^model=' "$d/build-info.txt" | cut -d= -f2)
+            device=$(grep '^device=' "$d/build-info.txt" | cut -d= -f2)
+            variant=$(grep '^variant=' "$d/build-info.txt" | cut -d= -f2)
+            sha=$(grep '^upstream=' "$d/build-info.txt" | sed 's/.*@//')
+            ref=$(grep '^upstream_ref=' "$d/build-info.txt" | cut -d= -f2-)
+            luci=$(grep '^luci=' "$d/build-info.txt" | cut -d= -f2-)
+            test -n "$model_key" && test -n "$label" && test -n "$variant" && test -n "$sha" \
+              || { echo "::error::$d 元数据不完整"; exit 1; }
+            if [ -n "$SHA" ] && { [ "$sha" != "$SHA" ] || [ "$ref" != "$REF" ] || [ "$luci" != "$LUCI" ]; }; then
+              echo "::error::4 个 artifact 的上游/ref/luci 不一致，拒绝合并"
+              exit 1
+            fi
+            SHA="$sha" REF="$ref" LUCI="$luci"
+            for f in "$d"/*; do
+              [ -f "$f" ] || continue
+              cp -v "$f" "out/${model_key}-${variant}-$(basename "$f")"
+            done
+          done
+          [ "$count" -eq 4 ] || { echo "::error::期望 4 个 build artifact，实际 $count 个"; exit 1; }
+          for mv in sg350h-default sg350h-full f7005mv3-default f7005mv3-full; do
+            ls "out/${mv}-build-info.txt" >/dev/null 2>&1 \
+              || { echo "::error::缺少 $mv 的固件资产"; exit 1; }
+          done
+          {
+            echo "upstream=fxfall/ZWRT@${SHA}"
+            echo "upstream_ref=${REF}"
+            echo "luci=${LUCI}"
+            echo "models=SG350H,F7005MV3"
+            echo "devices=star_sg350h,zte_f7005mv3"
+            echo "variants=default,full"
+            echo "workflow_run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > out/build-info.txt
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+          echo "REF=$REF" >> "$GITHUB_ENV"
+          echo "LUCI=$LUCI" >> "$GITHUB_ENV"
+          ls -lh out
+
+      - name: Publish combined release
+        run: |
+          set -euo pipefail
+          PREFIX="${PREFIX_INPUT:-zwrt}"
+          TAG="${PREFIX}-$(date -u +%Y%m%d)-${SHA}"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          sg_default=$(cd out && ls -1 | grep '^sg350h-default-' | sed 's/^/- `/; s/$/`/')
+          sg_full=$(cd out && ls -1 | grep '^sg350h-full-' | sed 's/^/- `/; s/$/`/')
+          f7_default=$(cd out && ls -1 | grep '^f7005mv3-default-' | sed 's/^/- `/; s/$/`/')
+          f7_full=$(cd out && ls -1 | grep '^f7005mv3-full-' | sed 's/^/- `/; s/$/`/')
           NOTES=$(cat <<EOF
-          **${LABEL}（${VARIANT}）** 固件，纯上游编译 \`${UPSTREAM}\`，未修改任何源码。
+          **SG350H + F7005MV3** 固件合并发布（每机型 default + full，共 4 套），纯上游 \`fxfall/ZWRT\`，未修改任何源码。
 
           | 项目 | 内容 |
           |---|---|
-          | 上游 ZWRT | \`${UPSTREAM_SHA}\`（分支 \`${UPSTREAM_REF}\`） |
-          | luci feed | \`${LUCI_SHA}\` |
-          | 设备 | \`${DEVICE}\` |
-          | 内核槽上限 | \`${KERNEL_SIZE_KB} KB\`（已校验） |
+          | 上游 ZWRT | \`${SHA}\`（分支 \`${REF}\`） |
+          | luci feed | \`${LUCI}\` |
+          | 设备 | \`star_sg350h\`, \`zte_f7005mv3\` |
           | 构建 | [run #${GITHUB_RUN_NUMBER}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) |
 
-          ${PLUGIN_NOTES}
+          ### SG350H / default
+          ${sg_default}
 
-          ### 产物
-          ${ASSETS}
+          ### SG350H / full（8 插件，内核 BTF 已校验）
+          ${sg_full}
+
+          ### F7005MV3 / default
+          ${f7_default}
+
+          ### F7005MV3 / full（8 插件，内核 BTF 已校验）
+          ${f7_full}
 
           \`*sysupgrade.bin\` 用于网页升级，\`*initramfs.itb\` 用于 TTL/TFTP 内存引导。
-          刷机前请阅读上游 [docs/README.md](https://github.com/${UPSTREAM}/blob/${UPSTREAM_REF}/docs/README.md)。
-          > 注：\`next\` 为上游 v3.0 测试分支；luci commit 与上游分支均记录在 \`build-info.txt\`。
+          刷机前请阅读上游 [docs/README.md](https://github.com/fxfall/ZWRT/blob/${REF}/docs/README.md)。
           EOF
           )
-
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "release $TAG 已存在，覆盖资产并更新说明"
-            gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$NOTES"
-          else
-            gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" \
-              --title "ZWRT ${LABEL} ${VARIANT} ${TAG}" \
-              --notes "$NOTES" --target main --latest
+            echo "release $TAG 已存在，删除后重建以保证资产干净"
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
           fi
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" \
+            --title "ZWRT SG350H + F7005MV3 ${TAG}" --notes "$NOTES" --target main --latest
           echo "https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Prune old releases (keep latest 3 per model+variant)
-        if: success()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PREFIX_INPUT: ${{ inputs.tag_prefix }}
+      - name: Prune old releases (keep latest 3 combined)
         run: |
           set -euo pipefail
-          PREFIX="$PREFIX_INPUT"
-          [ -z "$PREFIX" ] && PREFIX="zwrt"
-          # default tag: <prefix>-<LABEL>-<date>-<sha>; full tag: <prefix>-<LABEL>-full-<date>-<sha>
-          # default 前缀是 full 前缀的子串，用严格正则区分，避免误删 full 变体
-          if [ "$VARIANT" = "full" ]; then
-            TAG_RE="^${PREFIX}-${LABEL}-full-[0-9]{8}-[0-9a-f]{7}$"
-          else
-            TAG_RE="^${PREFIX}-${LABEL}-[0-9]{8}-[0-9a-f]{7}$"
-          fi
-          echo "Pruning releases matching: $TAG_RE (keep latest 3)"
+          PREFIX="${PREFIX_INPUT:-zwrt}"
+          # 合并版 tag：zwrt-yyyymmdd-sha，保留最新 3 个
+          TAG_RE="^${PREFIX}-[0-9]{8}-[0-9a-f]{7}$"
+          # 历史遗留 tag：机型级 / 变体级（zwrt-SG350H[-full]-... / zwrt-F7005MV3-...），全部回收
+          LEGACY_RE="^${PREFIX}-(SG350H|F7005MV3)(-(default|full))?-[0-9]{8}-[0-9a-f]{7}$"
+          echo "Pruning: keep latest 3 of $TAG_RE; delete all legacy $LEGACY_RE"
           gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
             | jq -s 'add' > releases.json
           jq -r --arg re "$TAG_RE" \
@@ -429,18 +491,12 @@ jobs:
               echo "::notice::Deleting old release $old_tag"
               gh release delete "$old_tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
             done
+          jq -r --arg re "$LEGACY_RE" \
+            '.[] | select(.tag_name | test($re)) | .tag_name' \
+            releases.json \
+            | while IFS= read -r old_tag; do
+              [ -z "$old_tag" ] && continue
+              echo "::notice::Deleting legacy release $old_tag"
+              gh release delete "$old_tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            done
           echo "Prune complete"
-
-      - name: Summary
-        if: always()
-        run: |
-          {
-            echo "### ZWRT ${LABEL} / ${VARIANT}"
-            echo ""
-            echo "- 上游: \`${UPSTREAM}@${UPSTREAM_SHA:-未知}\`"
-            echo "- luci: \`${LUCI_SHA_SHORT:-未知}\`"
-            echo "- 设备: \`${DEVICE}\`"
-            echo "- 结果: ${{ job.status }}"
-            echo "- 产物数: ${IMAGE_COUNT:-0}"
-            echo "- Release: ${RELEASE_TAG:-（未发布）}"
-          } >> "$GITHUB_STEP_SUMMARY"
