@@ -1,6 +1,6 @@
 # zwrt-firmware
 
-统一编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **STAR SG350H**、**ZTE ZXHN F7005MV3** 与 **ZTE ZXHN G7615AV5** 固件。
+统一编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **STAR SG350H** 与 **ZTE ZXHN F7005MV3** 固件。
 
 **纯上游编译**：默认克隆上游 **`next` 分支（ZWRT Next v3.0）**，不打补丁、不注入 `files/`、不改任何源码；仅按需固定 `feeds.conf.default` 里的 `fxfall/luci` commit，并把上游分支与两个 commit 写入构建信息。
 
@@ -12,18 +12,15 @@
 |---|---|---|---|---|
 | STAR SG350H（含 SG351 / SG350 v1.1） | `zte / zx279133` | `star_sg350h` | `zxboot` 32 MiB 纯 FIT + 共享 UBI | 32256 KB |
 | ZTE ZXHN F7005MV3 | `zte / zx279133` | `zte_f7005mv3` | 256 MiB SPI-NAND：16 MiB kernel + 233 MiB 共享 UBI | 16384 KB |
-| ZTE ZXHN G7615AV5（FTTR 主网关，HW V2.0） | `zte / zx279133` | `zte_g7615av5` | 256 MiB SPI-NAND：16 MiB kernel @ `0x01700000` + 217 MiB 共享 UBI；原生 MT7916 Wi-Fi 6 | 16384 KB |
-
-> **G7615AV5 刷机注意**：kernel 起点 `0x01700000`，前 23 MiB 为只读原厂分区（含 `wlan` 校准），**切勿套用 F7005MV3 的 `0x00700000` 偏移**。详见上游 [ttl-flash-g7615av5.md](https://github.com/fxfall/ZWRT/blob/next/docs/ttl-flash-g7615av5.md)。
 
 ## 工作流
 
 | 文件 | 作用 |
 |---|---|
-| `.github/workflows/build-firmware.yml` | 一次触发，用 matrix 并行构建 **3 机型 × 2 变体 = 6 个 build job**，再由 1 个 publish job 把 6 套固件合并发布到同一个 Release |
-| `.github/workflows/backfill-release.yml` | 构建成功但发布失败时，从指定 run id 的 6 个 artifact 合并补发 1 个 Release（带来源校验） |
+| `.github/workflows/build-firmware.yml` | 一次触发，用 matrix 并行构建 **2 机型 × 2 变体 = 4 个 build job**，再由 1 个 publish job 把 4 套固件合并发布到同一个 Release |
+| `.github/workflows/backfill-release.yml` | 构建成功但发布失败时，从指定 run id 的 4 个 artifact 合并补发 1 个 Release（带来源校验） |
 
-**发布结构**：**所有机型 × 变体合进 1 个 Release**，资产加 `sg350h-` / `f7005mv3-` / `g7615av5-` 与 `default-` / `full-` 前缀区分（如 `g7615av5-full-...bin`），一次触发只产出 **1 个 Release**。编译仍是 6 job 并行，不增加总时长。
+**发布结构**：**所有机型 × 变体合进 1 个 Release**，资产加 `sg350h-` / `f7005mv3-` 与 `default-` / `full-` 前缀区分（如 `sg350h-full-...bin`），一次触发只产出 **1 个 Release**。编译仍是 4 job 并行，不增加总时长。
 
 两个变体：
 
@@ -41,7 +38,7 @@
 7. **ccache 缓存**：启用 `CONFIG_CCACHE=y` 并缓存 `~/.cache/ccache`，重复构建更快。
 8. **单一工作流源**：机型与变体走 matrix，改一次全部生效。
 9. **Release 自动回收**：每次发布后合并版 tag 只保留最新 3 个 Release，历史遗留的机型级 / 变体级 tag（如 `zwrt-SG350H-full-...`）全部回收，更旧的连 tag 一起删除，避免无限膨胀。
-10. **全部合并发布**：3 机型 × 2 变体共 6 套固件合进同一个 Release（资产加机型+变体前缀区分），一次触发只产出 1 个 Release。
+10. **全部合并发布**：2 机型 × 2 变体共 4 套固件合进同一个 Release（资产加机型+变体前缀区分），一次触发只产出 1 个 Release。
 
 ## 触发方式
 
@@ -54,7 +51,7 @@
 
 ## 产物
 
-一个 Release 内含 6 套固件（资产带 `sg350h-` / `f7005mv3-` / `g7615av5-` 与 `default-` / `full-` 前缀），并同步上传 Actions artifact（保留 30 天）：
+一个 Release 内含 4 套固件（资产带 `sg350h-` / `f7005mv3-` 与 `default-` / `full-` 前缀），并同步上传 Actions artifact（保留 30 天）：
 
 - `*initramfs.itb` — TTL / TFTP 内存引导
 - `*squashfs-sysupgrade.bin` — 正式升级包
@@ -69,5 +66,4 @@ Release tag 格式（合并版，不区分机型 / 变体）：`<前缀>-<日期
 
 本仓库只负责编译，不保证刷机安全。TTL 串口必须使用 3.3V、仅接 TX/RX/GND，禁止擦写 `boot` / `others` / `parameter tags` / `wlan` / `usercfg` / BBT 等只读与校准分区；首次先 TFTP 引导 `initramfs.itb` 备份，再刷 `sysupgrade.bin`。
 
-- SG350H / F7005MV3：详见上游 [docs/README.md](https://github.com/fxfall/ZWRT/blob/next/docs/README.md)。
-- G7615AV5：务必单独阅读 [ttl-flash-g7615av5.md](https://github.com/fxfall/ZWRT/blob/next/docs/ttl-flash-g7615av5.md)；kernel 在 `0x01700000`，首次需先内存引导备份，最后在 U-Boot 改 `mtdparts`/`bootcmd` 并 `saveenv`。
+详见上游 [docs/README.md](https://github.com/fxfall/ZWRT/blob/next/docs/README.md)。
