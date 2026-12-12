@@ -456,6 +456,8 @@ jobs:
           TAG="${PREFIX}-$(date -u +%Y%m%d)-${SHA}"
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
           fw_list() { (cd out && ls -1 | grep "^$1-" | grep -E '\.(itb|bin)$' | sed 's/^/- `/; s/$/`/'); }
+          fw_sha() { (cd out && find . -maxdepth 1 -type f \( -name '*.itb' -o -name '*.bin' \) -printf '%f\n' | sort | xargs -r sha256sum); }
+          fw_sha256=$(fw_sha)
           sg_default=$(fw_list sg350h-default)
           sg_full=$(fw_list sg350h-full)
           f7_default=$(fw_list f7005mv3-default)
@@ -487,6 +489,11 @@ jobs:
           | 包 | 版本 |
           |---|---|
           ${plug_versions}
+
+          ### 固件 SHA256 校验
+          \`\`\`text
+          ${fw_sha256}
+          \`\`\`
 
           \`*sysupgrade.bin\` 用于网页升级；\`*initramfs.itb\` 仅 default 版提供，用于 TTL/TFTP 内存引导（full 版不生成 itb）。
           \`build-info.txt\`、\`*.manifest\`、\`*-sha256sums\`、\`*-profiles.json\` 不随 Release 发布；需要时可在上述 run 的 Actions artifact 中下载（保留 30 天）。
