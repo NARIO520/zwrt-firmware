@@ -93,11 +93,12 @@ jobs:
       - name: Create or update release
         run: |
           set -euo pipefail
-          asset_list() { (cd out && ls -1 | grep "^$1-" | sed 's/^/- `/; s/$/`/'); }
+          asset_list() { (cd out && ls -1 | grep "^$1-" | grep -E '\.(itb|bin)$' | sed 's/^/- `/; s/$/`/'); }
           sg_default=$(asset_list sg350h-default)
           sg_full=$(asset_list sg350h-full)
           f7_default=$(asset_list f7005mv3-default)
           f7_full=$(asset_list f7005mv3-full)
+          plug_versions=$(cd out && grep -hE '^(luci-app-zte-iptv|zte-iptv-omcproxy|zte-iptv-msd|luci-app-prism|luci-app-flowproxy|dae|mcfast|luci-app-lumen) ' sg350h-full-*.manifest | sort -u | sed 's/^/| /; s/ - / | /; s/$/ |/')
           NOTES=$(cat <<EOF
           固件来自 [run #${RUN_ID}](${GITHUB_SERVER_URL}/${REPO}/actions/runs/${RUN_ID})，
           SG350H + F7005MV3 每机型 default + full 共 4 套合并发布，纯上游 \`fxfall/ZWRT\` 编译。
@@ -118,13 +119,29 @@ jobs:
 
           ### F7005MV3 / full
           ${f7_full}
+
+          ### full 版软件包版本（来自 manifest）
+          | 包 | 版本 |
+          |---|---|
+          ${plug_versions}
+
+          \`build-info.txt\`、\`*.manifest\`、\`*-sha256sums\`、\`*-profiles.json\` 不随 Release 发布；可在上述 run 的 Actions artifact 中下载（保留 30 天）。
           EOF
           )
+          FW_COUNT=$(find out -maxdepth 1 -type f \( -name '*.itb' -o -name '*.bin' \) | wc -l)
+          [ "$FW_COUNT" -eq 6 ] || { echo "::error::期望 6 个固件资产，实际 $FW_COUNT 个"; exit 1; }
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" out/* --repo "$REPO" --clobber
+            gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' \
+              | grep -vE '\.(itb|bin)$' \
+              | while IFS= read -r extra; do
+                  [ -z "$extra" ] && continue
+                  echo "删除多余的非固件资产: $extra"
+                  gh release delete-asset "$TAG" "$extra" --repo "$REPO" --yes || true
+                done
+            gh release upload "$TAG" out/*.itb out/*.bin --repo "$REPO" --clobber
             gh release edit "$TAG" --repo "$REPO" --notes "$NOTES" --title "ZWRT SG350H + F7005MV3 ${TAG}"
           else
-            gh release create "$TAG" out/* --repo "$REPO" \
+            gh release create "$TAG" out/*.itb out/*.bin --repo "$REPO" \
               --title "ZWRT SG350H + F7005MV3 ${TAG}" --notes "$NOTES" --target main --latest
           fi
           echo "https://github.com/${REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
