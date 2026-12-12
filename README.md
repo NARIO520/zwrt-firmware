@@ -38,14 +38,19 @@
 
 ## 产物
 
-一个 Release 内含 4 套固件（资产带 `sg350h-` / `f7005mv3-` 与 `default-` / `full-` 前缀），并同步上传 Actions artifact（保留 30 天）：
+一个 Release **只含 6 个固件文件**（资产带 `sg350h-` / `f7005mv3-` 与 `default-` / `full-` 前缀）：
 
 - `*initramfs.itb` — TTL / TFTP 内存引导（**仅 default 版**，full 版不生成）
 - `*squashfs-sysupgrade.bin` — 正式升级包（default / full 均有）
-- `*.manifest`、`profiles.json`、`sha256sums`
-- `build-info.txt` — 上游分支与 SHA、luci SHA、机型、变体、内核槽上限、run 链接
 
-Release tag 格式（合并版，不区分机型 / 变体）：`<前缀>-<日期>-<上游sha>`，例如 `zwrt-20261211-a7bdd85`。
+溯源与校验文件仍会生成，但**不随 Release 发布**，可在对应 run 的 Actions artifact 中下载（保留 30 天）：
+
+- `build-info.txt` — 上游分支与 SHA、luci SHA、机型、变体、内核槽上限、run 链接
+- `*.manifest` — 镜像内软件包清单及版本（full 版的 8 个插件版本也会写进 Release notes）
+- `*-sha256sums` — 构建产物的 SHA256 校验清单
+- `*-profiles.json` — 设备 profile 元数据
+
+Release tag 格式（合并版，不区分机型 / 变体）：`<前缀>-<日期>-<上游sha>`，例如 `zwrt-20261211-5f586cd`。
 
 **保留策略**：每次发布后只保留最新 3 个合并版 Release，历史遗留的机型级 / 变体级 tag 一并回收。旧 Release 删除不影响 Actions artifact（保留 30 天）。
 
