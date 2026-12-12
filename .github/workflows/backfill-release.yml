@@ -94,6 +94,8 @@ jobs:
         run: |
           set -euo pipefail
           asset_list() { (cd out && ls -1 | grep "^$1-" | grep -E '\.(itb|bin)$' | sed 's/^/- `/; s/$/`/'); }
+          fw_sha() { (cd out && find . -maxdepth 1 -type f \( -name '*.itb' -o -name '*.bin' \) -printf '%f\n' | sort | xargs -r sha256sum); }
+          fw_sha256=$(fw_sha)
           sg_default=$(asset_list sg350h-default)
           sg_full=$(asset_list sg350h-full)
           f7_default=$(asset_list f7005mv3-default)
@@ -124,6 +126,11 @@ jobs:
           | 包 | 版本 |
           |---|---|
           ${plug_versions}
+
+          ### 固件 SHA256 校验
+          \`\`\`text
+          ${fw_sha256}
+          \`\`\`
 
           \`build-info.txt\`、\`*.manifest\`、\`*-sha256sums\`、\`*-profiles.json\` 不随 Release 发布；可在上述 run 的 Actions artifact 中下载（保留 30 天）。
           EOF
