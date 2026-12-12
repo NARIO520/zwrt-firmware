@@ -455,10 +455,12 @@ jobs:
           PREFIX="${PREFIX_INPUT:-zwrt}"
           TAG="${PREFIX}-$(date -u +%Y%m%d)-${SHA}"
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
-          sg_default=$(cd out && ls -1 | grep '^sg350h-default-' | sed 's/^/- `/; s/$/`/')
-          sg_full=$(cd out && ls -1 | grep '^sg350h-full-' | sed 's/^/- `/; s/$/`/')
-          f7_default=$(cd out && ls -1 | grep '^f7005mv3-default-' | sed 's/^/- `/; s/$/`/')
-          f7_full=$(cd out && ls -1 | grep '^f7005mv3-full-' | sed 's/^/- `/; s/$/`/')
+          fw_list() { (cd out && ls -1 | grep "^$1-" | grep -E '\.(itb|bin)$' | sed 's/^/- `/; s/$/`/'); }
+          sg_default=$(fw_list sg350h-default)
+          sg_full=$(fw_list sg350h-full)
+          f7_default=$(fw_list f7005mv3-default)
+          f7_full=$(fw_list f7005mv3-full)
+          plug_versions=$(cd out && grep -hE '^(luci-app-zte-iptv|zte-iptv-omcproxy|zte-iptv-msd|luci-app-prism|luci-app-flowproxy|dae|mcfast|luci-app-lumen) ' sg350h-full-*.manifest | sort -u | sed 's/^/| /; s/ - / | /; s/$/ |/')
           NOTES=$(cat <<EOF
           **SG350H + F7005MV3** 固件合并发布（每机型 default + full，共 4 套），纯上游 \`fxfall/ZWRT\`，未修改任何源码。
 
@@ -481,15 +483,23 @@ jobs:
           ### F7005MV3 / full（8 插件，内核 BTF 已校验）
           ${f7_full}
 
+          ### full 版软件包版本（来自 manifest）
+          | 包 | 版本 |
+          |---|---|
+          ${plug_versions}
+
           \`*sysupgrade.bin\` 用于网页升级；\`*initramfs.itb\` 仅 default 版提供，用于 TTL/TFTP 内存引导（full 版不生成 itb）。
+          \`build-info.txt\`、\`*.manifest\`、\`*-sha256sums\`、\`*-profiles.json\` 不随 Release 发布；需要时可在上述 run 的 Actions artifact 中下载（保留 30 天）。
           刷机前请阅读上游 [docs/README.md](https://github.com/fxfall/ZWRT/blob/${REF}/docs/README.md)。
           EOF
           )
+          FW_COUNT=$(find out -maxdepth 1 -type f \( -name '*.itb' -o -name '*.bin' \) | wc -l)
+          [ "$FW_COUNT" -eq 6 ] || { echo "::error::期望 6 个固件资产，实际 $FW_COUNT 个"; exit 1; }
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "release $TAG 已存在，删除后重建以保证资产干净"
             gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
           fi
-          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" \
+          gh release create "$TAG" out/*.itb out/*.bin --repo "$GITHUB_REPOSITORY" \
             --title "ZWRT SG350H + F7005MV3 ${TAG}" --notes "$NOTES" --target main --latest
           echo "https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
 
